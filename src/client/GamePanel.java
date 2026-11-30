@@ -56,6 +56,74 @@ public class GamePanel extends JPanel {
     }
 
 
+    private void maj(Player p) {
+        if (!p.onGround) p.vy += GRAVITY;
+
+        deplacer(p, p.vx, 0);
+        deplacer(p, 0, p.vy);
+
+        int tx = (int) ((p.x + p.w / 2.0) / LevelMap.TILE);
+        int ty = (int) ((p.y + p.h - 4) / LevelMap.TILE);
+        char c = map.at(tx, ty);
+
+        if (c == 'L' && !p.estFire)  mort(p);
+        if (c == 'E' &&  p.estFire)  mort(p);
+        if (c == 'V')                mort(p);
+    }
+
+
+    public void deplacer(Player p, double dx, double dy) {
+        int T = LevelMap.TILE;
+
+        p.x += dx;
+        if (dx > 0) {
+            int tx = (int) ((p.x + p.w) / T);
+            int ty1 = (int) (p.y / T);
+            int ty2 = (int) ((p.y + p.h - 1) / T);
+            if (map.isSolid(tx, ty1) || map.isSolid(tx, ty2)) {
+                p.x = tx * T - p.w - 0.01;
+                p.vx = 0;
+            }
+        } else if (dx < 0) {
+            int tx = (int) (p.x / T);
+            int ty1 = (int) (p.y / T);
+            int ty2 = (int) ((p.y + p.h - 1) / T);
+            if (map.isSolid(tx, ty1) || map.isSolid(tx, ty2)) {
+                p.x = (tx + 1) * T + 0.01;
+                p.vx = 0;
+            }
+        }
+
+        p.y += dy;
+        p.onGround = false;
+        if (dy > 0) {
+            int ty = (int) ((p.y + p.h) / T);
+            int tx1 = (int) (p.x / T);
+            int tx2 = (int) ((p.x + p.w - 1) / T);
+            if (map.isSolid(tx1, ty) || map.isSolid(tx2, ty)) {
+                p.y = ty * T - p.h - 0.01;
+                p.vy = 0;
+                p.onGround = true;
+            }
+        } else if (dy < 0) {
+            int ty = (int) (p.y / T);
+            int tx1 = (int) (p.x / T);
+            int tx2 = (int) ((p.x + p.w - 1) / T);
+            if (map.isSolid(tx1, ty) || map.isSolid(tx2, ty)) {
+                p.y = (ty + 1) * T + 0.01;
+                p.vy = 0;
+            }
+        }
+    }
+
+
+    private void mort(Player p) {
+        p.x = p.estFire ? 100 : 150;
+        p.y = 400;
+        p.vx = 0; p.vy = 0;
+        System.out.println((p.estFire ? "Fireboy" : "Watergirl") + " est mort !");
+    }
+
 
     @Override
     protected void paintComponent(Graphics g) {
