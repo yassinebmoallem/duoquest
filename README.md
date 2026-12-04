@@ -6,8 +6,7 @@ DuoQuest est un jeu de puzzle en 2D inspiré de *Fireboy & Watergirl*. Deux joue
 
 ## Capture d’écran
 
-> **À ajouter :** placez une capture du jeu dans `docs/screenshots/duoquest.png`, puis remplacez ce bloc par `![Capture de DuoQuest](docs/screenshots/duoquest.png)`.
-
+![](screenshots/duoquest.png)
 ## Fonctionnalités
 
 - Jeu coopératif à deux joueurs avec synchronisation en temps réel.
