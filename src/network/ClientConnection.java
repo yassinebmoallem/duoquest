@@ -44,6 +44,10 @@ public class ClientConnection {
     }
 
     public Welcome connect(String host, int port, String name) throws IOException {
+        return connect(host, port, name, -1);
+    }
+
+    public Welcome connect(String host, int port, String name, int requestedRole) throws IOException {
         Socket s = new Socket();
         try {
             s.connect(new InetSocketAddress(host, port), Constants.CONNECT_TIMEOUT_MS);
@@ -55,13 +59,16 @@ public class ClientConnection {
             o.flush();
             ObjectInputStream i = new SafeObjectInputStream(s.getInputStream());
 
-            o.writeUnshared(Message.hello(name));
+            o.writeUnshared(Message.hello(name, requestedRole));
             o.reset();
             o.flush();
 
             Message reply = readMessage(i);
             if (reply != null && reply.type == Message.Type.FULL) {
                 throw new IOException("The server already has two players.");
+            }
+            if (reply != null && reply.type == Message.Type.ROLE_TAKEN) {
+                throw new IOException("The requested role is already connected.");
             }
             if (reply == null || reply.type != Message.Type.WELCOME) {
                 throw new IOException("Unexpected answer from the server.");
@@ -108,6 +115,7 @@ public class ClientConnection {
         } catch (IOException e) {
             if (connected) {
                 connected = false;
+                closeQuietly(socket);
                 listener.onConnectionLost("Could not send to the server: " + e.getMessage());
             }
         }
@@ -149,6 +157,7 @@ public class ClientConnection {
     private void lost(Socket mine, String reason) {
         if (connected && socket == mine) {
             connected = false;
+            closeQuietly(mine);
             listener.onConnectionLost(reason);
         }
     }

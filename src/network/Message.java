@@ -1,14 +1,12 @@
 package network;
 
-import game.Player;
-
 import java.io.Serializable;
 
 public class Message implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
-    public enum Type { HELLO, WELCOME, FULL, MOVE_LEFT, MOVE_RIGHT, JUMP, RESTART, PING, STATE }
+    public enum Type { HELLO, WELCOME, FULL, ROLE_TAKEN, MOVE_LEFT, MOVE_RIGHT, JUMP, RESTART, PING, STATE }
 
     public enum Phase { WAITING, PLAYING, DEAD, WON }
 
@@ -17,7 +15,7 @@ public class Message implements Serializable {
     public String text;
     public int role;
 
-    public Player[] players;
+    public PlayerState[] players;
     public boolean[] buttons;
     public boolean[] doors;
     public boolean[] gems;
@@ -36,9 +34,12 @@ public class Message implements Serializable {
         this.type = type;
     }
 
-    public static Message hello(String name) {
+    public static Message hello(String name) { return hello(name, -1); }
+
+    public static Message hello(String name, int requestedRole) {
         Message m = new Message(Type.HELLO);
         m.text = name;
+        m.role = requestedRole;
         return m;
     }
 
@@ -51,6 +52,12 @@ public class Message implements Serializable {
 
     public static Message full() {
         return new Message(Type.FULL);
+    }
+
+    public static Message roleTaken(int role) {
+        Message m = new Message(Type.ROLE_TAKEN);
+        m.role = role;
+        return m;
     }
 
     public static Message input(Type type, boolean pressed) {

@@ -100,20 +100,32 @@ public class GameServer {
         }
     }
 
-    synchronized int register(ClientHandler handler, String requestedName) {
+    synchronized int register(ClientHandler handler, String requestedName, int requestedRole) {
+        if (requestedRole >= 0 && requestedRole < handlers.length) {
+            if (handlers[requestedRole] != null) {
+                log("[TCP] Connection refused: " + Constants.ROLE_NAMES[requestedRole] + " is already connected");
+                return -2;
+            }
+            return registerAt(handler, requestedName, requestedRole);
+        }
+
         for (int slot = 0; slot < handlers.length; slot++) {
             if (handlers[slot] == null) {
-                handlers[slot] = handler;
-                String name = requestedName == null || requestedName.trim().isEmpty()
-                        ? Constants.ROLE_NAMES[slot] : requestedName.trim();
-                state.setConnected(slot, true, name);
-                log("[TCP] " + name + " joined as " + Constants.ROLE_NAMES[slot]);
-                return slot;
+                return registerAt(handler, requestedName, slot);
             }
         }
 
         log("[TCP] Connection refused: server is full");
         return -1;
+    }
+
+    private int registerAt(ClientHandler handler, String requestedName, int slot) {
+        handlers[slot] = handler;
+        String name = requestedName == null || requestedName.trim().isEmpty()
+                ? Constants.ROLE_NAMES[slot] : requestedName.trim();
+        state.setConnected(slot, true, name);
+        log("[TCP] " + name + " joined as " + Constants.ROLE_NAMES[slot]);
+        return slot;
     }
 
     synchronized void unregister(ClientHandler handler) {

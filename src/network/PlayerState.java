@@ -6,7 +6,7 @@ public class PlayerState implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
-    public final int role;          // 0 = Fireboy, 1 = Watergirl
+    public final int role;
     public String name;
     public double x, y, vy;
     public int facing = 1;

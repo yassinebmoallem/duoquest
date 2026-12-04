@@ -2,9 +2,9 @@ package server;
 
 import network.Constants;
 import game.LevelMap;
-import game.Player;
 import network.Message;
 import network.Message.Phase;
+import network.PlayerState;
 
 import java.util.List;
 
@@ -29,7 +29,7 @@ public class GameState {
     }
 
     private final LevelMap level = new LevelMap();
-    private final Player[] players = new Player[Constants.PLAYER_COUNT];
+    private final PlayerState[] players = new PlayerState[Constants.PLAYER_COUNT];
 
     private final boolean[] left = new boolean[Constants.PLAYER_COUNT];
     private final boolean[] right = new boolean[Constants.PLAYER_COUNT];
@@ -43,7 +43,7 @@ public class GameState {
     private long ticks;
     private int deaths;
     private int deadTimer;
-    private String banner = "Waiting for players...";
+    private String banner = "En attente du deuxième joueur…";
 
     private int gameId;
     private int score = -1;
@@ -56,7 +56,7 @@ public class GameState {
         gems = new boolean[level.getGemTiles().size()];
 
         for (int i = 0; i < Constants.PLAYER_COUNT; i++) {
-            players[i] = new Player(i, Constants.ROLE_NAMES[i]);
+            players[i] = new PlayerState(i, Constants.ROLE_NAMES[i]);
         }
 
         resetRound();
@@ -75,6 +75,9 @@ public class GameState {
     }
 
     public synchronized void handleInput(int slot, Message.Type type, boolean pressed) {
+        if (slot < 0 || slot >= Constants.PLAYER_COUNT || !players[slot].connected) {
+            return;
+        }
         switch (type) {
             case MOVE_LEFT:
                 left[slot] = pressed;
@@ -99,7 +102,7 @@ public class GameState {
     public synchronized void update() {
         if (phase != Phase.WAITING && !bothConnected()) {
             phase = Phase.WAITING;
-            banner = "A player left - waiting for players...";
+            banner = "Un joueur est parti. En attente de deux joueurs…";
             invalidateScore();
             resetRound();
             return;
@@ -133,6 +136,7 @@ public class GameState {
 
         for (int slot = 0; slot < Constants.PLAYER_COUNT; slot++) {
             movePlayer(players[slot], left[slot], right[slot], jump[slot]);
+            jump[slot] = false;
         }
 
         updateButtonsAndDoors();
@@ -143,7 +147,7 @@ public class GameState {
                 players[slot].alive = false;
                 deaths++;
                 deadTimer = Constants.DEAD_DELAY_TICKS;
-                banner = players[slot].roleName() + " died!";
+                banner = players[slot].roleName() + " est mort !";
                 phase = Phase.DEAD;
                 return;
             }
@@ -167,19 +171,19 @@ public class GameState {
 
             if (allGemsCollected) {
                 phase = Phase.WON;
-                banner = "LEVEL COMPLETE!";
-                scoreInfo = "Calling the RMI ScoreService...";
+                banner = "Niveau terminé !";
+                scoreInfo = "Calcul du score par le service RMI…";
                 pendingRequest = new ScoreRequest(gameId, teamName(), elapsedMillis(),
                         gemsCollected(), gems.length, deaths);
             } else {
-                banner = "Collect all gems first! (" + gemsCollected() + "/" + gems.length + ")";
+                banner = "Ramassez toutes les gemmes ! (" + gemsCollected() + "/" + gems.length + ")";
             }
-        } else if (banner.startsWith("Collect all gems")) {
-            banner = "";   // efface le message quand les joueurs quittent la sortie
+        } else if (banner.startsWith("Ramassez toutes les gemmes")) {
+            banner = "";
         }
     }
 
-    void movePlayer(Player p, boolean goLeft, boolean goRight, boolean wantJump) {
+    void movePlayer(PlayerState p, boolean goLeft, boolean goRight, boolean wantJump) {
         final int tile = Constants.TILE_SIZE;
 
         double dx = ((goRight ? 1 : 0) - (goLeft ? 1 : 0)) * Constants.MOVE_SPEED;
@@ -240,7 +244,7 @@ public class GameState {
         return false;
     }
 
-    boolean touchesHazard(int slot, Player p) {
+    boolean touchesHazard(int slot, PlayerState p) {
         final int tile = Constants.TILE_SIZE;
         char lethal = slot == Constants.ROLE_FIREBOY ? LevelMap.WATER : LevelMap.LAVA;
 
@@ -253,7 +257,6 @@ public class GameState {
             for (int c = c0; c <= c1; c++) {
                 char t = level.getTile(c, r);
 
-                // Le poison tue les deux joueurs ; eau/lave selon le rôle
                 if (t == LevelMap.POISON || t == lethal) {
                     double top = r * tile + Constants.HAZARD_TOP_INSET;
                     if (overlap(p.x, p.y, Constants.PLAYER_WIDTH, Constants.PLAYER_HEIGHT,
@@ -267,7 +270,7 @@ public class GameState {
         return false;
     }
 
-    private boolean isAtExit(int slot, Player p) {
+    private boolean isAtExit(int slot, PlayerState p) {
         int[] exit = level.getExit(slot);
 
         int col = (int) Math.floor((p.x + Constants.PLAYER_WIDTH / 2.0) / Constants.TILE_SIZE);
@@ -286,7 +289,7 @@ public class GameState {
         for (int[] b : level.getButtonTiles()) {
             double zoneTop = (b[1] + 1) * tile - Constants.BUTTON_HEIGHT;
 
-            for (Player p : players) {
+            for (PlayerState p : players) {
                 if (overlap(p.x, p.y, Constants.PLAYER_WIDTH, Constants.PLAYER_HEIGHT,
                         b[0] * tile, zoneTop, tile, Constants.BUTTON_HEIGHT)) {
                     buttons[b[2]] = true;
@@ -298,9 +301,8 @@ public class GameState {
             doors[id] = buttons[id];
         }
 
-        // Une porte reste ouverte tant qu'un joueur est dedans (évite de l'écraser)
         for (int[] d : level.getDoorTiles()) {
-            for (Player p : players) {
+            for (PlayerState p : players) {
                 if (overlap(p.x, p.y, Constants.PLAYER_WIDTH, Constants.PLAYER_HEIGHT,
                         d[0] * tile, d[1] * tile, tile, tile)) {
                     doors[d[2]] = true;
@@ -321,7 +323,7 @@ public class GameState {
             double gx = tiles.get(i)[0] * tile + (tile - Constants.GEM_SIZE) / 2.0;
             double gy = tiles.get(i)[1] * tile + (tile - Constants.GEM_SIZE) / 2.0;
 
-            for (Player p : players) {
+            for (PlayerState p : players) {
                 if (overlap(p.x, p.y, Constants.PLAYER_WIDTH, Constants.PLAYER_HEIGHT,
                         gx, gy, Constants.GEM_SIZE, Constants.GEM_SIZE)) {
                     gems[i] = true;
@@ -373,7 +375,7 @@ public class GameState {
         }
 
         for (int slot = 0; slot < Constants.PLAYER_COUNT; slot++) {
-            Player p = players[slot];
+            PlayerState p = players[slot];
             int[] spawn = level.getSpawn(slot);
 
             p.x = spawn[0] * tile + (tile - Constants.PLAYER_WIDTH) / 2.0;
@@ -426,7 +428,7 @@ public class GameState {
 
     public synchronized Message snapshot() {
         Message m = Message.state();
-        m.players = new Player[]{players[0].copy(), players[1].copy()};
+        m.players = new PlayerState[]{players[0].copy(), players[1].copy()};
         m.buttons = buttons.clone();
         m.doors = doors.clone();
         m.gems = gems.clone();

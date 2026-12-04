@@ -1,249 +1,301 @@
 package client;
 
 import game.LevelMap;
-import game.Player;
+import network.ClientConnection;
+import network.Constants;
+import network.Message;
+import network.PlayerState;
+import server.MainServer;
 
-import javax.swing.*;
-import java.awt.*;
-import java.awt.event.*;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class GamePanel extends JPanel {
+    private static final Color FIRE_COLOR = new Color(255, 80, 80);
+    private static final Color WATER_COLOR = new Color(80, 150, 255);
 
+    private final LevelMap map = new LevelMap();
+    private final String host;
+    private final String playerName;
+    private final int requestedRole;
+    private final AtomicBoolean running = new AtomicBoolean(true);
+    private final AtomicBoolean leftPressed = new AtomicBoolean();
+    private final AtomicBoolean rightPressed = new AtomicBoolean();
+    private final AtomicBoolean jumpPressed = new AtomicBoolean();
+    private volatile ClientConnection connection;
+    private volatile Message state = Message.state();
+    private volatile int role = -1;
+    private volatile String connectionStatus = "Connexion au serveur…";
 
-    private LevelMap map = new LevelMap();
-    private final Player fireboy;
-    private final Player watergirl;
-
-    private static final double GRAVITY = 0.6;
-    private static final double JUMP_SPEED = -14.0;
-    private static final double MOVE_SPEED = 4.0;
-    private static final double MAX_FALL = 15.0;
-
-    private int gemmes = 0;
-    private boolean niveauTermine = false;
-
-    public GamePanel() {
-        int[] sf = map.depart('F');
-        int[] sw = map.depart('A');
-        fireboy   = new Player(sf[0], sf[1], true);
-        watergirl = new Player(sw[0], sw[1], false);
-
-        setPreferredSize(new Dimension(
-                map.cols() * LevelMap.TILE,
-                map.rows() * LevelMap.TILE));
+    public GamePanel(String host, String playerName, int requestedRole) {
+        this.host = host;
+        this.playerName = playerName;
+        this.requestedRole = requestedRole;
+        setPreferredSize(new Dimension(map.cols() * LevelMap.TILE,
+                map.rows() * LevelMap.TILE + 58));
         setBackground(new Color(40, 44, 58));
         setFocusable(true);
+        installControls();
 
+        new Timer(33, event -> repaint()).start();
+        Thread reconnect = new Thread(this::connectionLoop, "duoquest-connection");
+        reconnect.setDaemon(true);
+        reconnect.start();
+    }
+
+    private void installControls() {
         addKeyListener(new KeyAdapter() {
-            @Override
-            public void keyPressed(KeyEvent e) {
-                int k = e.getKeyCode();
-
-                if (k == KeyEvent.VK_Z && fireboy.onGround) fireboy.vy = JUMP_SPEED;
-                if (k == KeyEvent.VK_Q) fireboy.vx = -MOVE_SPEED;
-                if (k == KeyEvent.VK_D) fireboy.vx = +MOVE_SPEED;
-
-                if (k == KeyEvent.VK_UP && watergirl.onGround) watergirl.vy = JUMP_SPEED;
-                if (k == KeyEvent.VK_LEFT)  watergirl.vx = -MOVE_SPEED;
-                if (k == KeyEvent.VK_RIGHT) watergirl.vx = +MOVE_SPEED;
-
-                if (k == KeyEvent.VK_R) recommencer();
-            }
-
-            @Override
-            public void keyReleased(KeyEvent e) {
-                int k = e.getKeyCode();
-                if (k == KeyEvent.VK_Q || k == KeyEvent.VK_D) fireboy.vx = 0;
-                if (k == KeyEvent.VK_LEFT || k == KeyEvent.VK_RIGHT) watergirl.vx = 0;
-            }
+            @Override public void keyPressed(KeyEvent event) { handleKey(event, true); }
+            @Override public void keyReleased(KeyEvent event) { handleKey(event, false); }
         });
-
-
-        new Timer(16, e -> {
-            if (!niveauTermine) {
-                maj(fireboy);
-                maj(watergirl);
-                verifierSortie();
-            }
-            repaint();
-        }).start();
     }
 
-
-    private void maj(Player p) {
-
-        p.vy += GRAVITY;
-        if (p.vy > MAX_FALL) p.vy = MAX_FALL;
-
-        deplacer(p, p.vx, 0);
-        deplacer(p, 0, p.vy);
-
-        ramasserGemmes(p);
-
-        int tx = (int) ((p.x + p.w / 2.0) / LevelMap.TILE);
-        int ty = (int) ((p.y + p.h - 4) / LevelMap.TILE);
-        char c = map.at(tx, ty);
-
-        if (c == 'L' && !p.estFire)  mort(p);
-        if (c == 'E' &&  p.estFire)  mort(p);
-        if (c == 'V')                mort(p);
-    }
-
-
-    public void deplacer(Player p, double dx, double dy) {
-        int T = LevelMap.TILE;
-
-        p.x += dx;
-        if (dx > 0) {
-            int tx = (int) ((p.x + p.w) / T);
-            int ty1 = (int) (p.y / T);
-            int ty2 = (int) ((p.y + p.h - 1) / T);
-            if (map.isSolid(tx, ty1) || map.isSolid(tx, ty2)) {
-                p.x = tx * T - p.w - 0.01;
-                p.vx = 0;
-            }
-        } else if (dx < 0) {
-            int tx = (int) (p.x / T);
-            int ty1 = (int) (p.y / T);
-            int ty2 = (int) ((p.y + p.h - 1) / T);
-            if (map.isSolid(tx, ty1) || map.isSolid(tx, ty2)) {
-                p.x = (tx + 1) * T + 0.01;
-                p.vx = 0;
-            }
+    private void handleKey(KeyEvent event, boolean pressed) {
+        int key = event.getKeyCode();
+        if (key == KeyEvent.VK_R && pressed) {
+            Message snapshot = state;
+            if (snapshot.phase == Message.Phase.WON) send(Message.restart());
+            return;
         }
 
-        p.y += dy;
-        if (dy != 0) p.onGround = false;
-        if (dy > 0) {
-            int ty = (int) ((p.y + p.h) / T);
-            int tx1 = (int) (p.x / T);
-            int tx2 = (int) ((p.x + p.w - 1) / T);
-            if (map.isSolid(tx1, ty) || map.isSolid(tx2, ty)) {
-                p.y = ty * T - p.h - 0.01;
-                p.vy = 0;
-                p.onGround = true;
-            }
-        } else if (dy < 0) {
-            int ty = (int) (p.y / T);
-            int tx1 = (int) (p.x / T);
-            int tx2 = (int) ((p.x + p.w - 1) / T);
-            if (map.isSolid(tx1, ty) || map.isSolid(tx2, ty)) {
-                p.y = (ty + 1) * T + 0.01;
-                p.vy = 0;
-            }
+        Message.Type input = null;
+        if (role == Constants.ROLE_FIREBOY) {
+            if (key == KeyEvent.VK_Q) input = setAndGet(leftPressed, pressed, Message.Type.MOVE_LEFT);
+            if (key == KeyEvent.VK_D) input = setAndGet(rightPressed, pressed, Message.Type.MOVE_RIGHT);
+            if (key == KeyEvent.VK_Z) input = setAndGet(jumpPressed, pressed, Message.Type.JUMP);
+        } else if (role == Constants.ROLE_WATERGIRL) {
+            if (key == KeyEvent.VK_LEFT) input = setAndGet(leftPressed, pressed, Message.Type.MOVE_LEFT);
+            if (key == KeyEvent.VK_RIGHT) input = setAndGet(rightPressed, pressed, Message.Type.MOVE_RIGHT);
+            if (key == KeyEvent.VK_UP) input = setAndGet(jumpPressed, pressed, Message.Type.JUMP);
         }
+        if (input != null) send(Message.input(input, pressed));
     }
 
+    private static Message.Type setAndGet(AtomicBoolean flag, boolean pressed, Message.Type type) {
+        if (flag.getAndSet(pressed) == pressed) return null;
+        return type;
+    }
 
-    private void ramasserGemmes(Player p) {
-        int T = LevelMap.TILE;
-        int x1 = (int) (p.x / T);
-        int x2 = (int) ((p.x + p.w - 1) / T);
-        int y1 = (int) (p.y / T);
-        int y2 = (int) ((p.y + p.h - 1) / T);
-        for (int ty = y1; ty <= y2; ty++) {
-            for (int tx = x1; tx <= x2; tx++) {
-                if (map.at(tx, ty) == 'G') {
-                    map.prendreGemme(tx, ty);
-                    gemmes++;
+    private void send(Message message) {
+        ClientConnection current = connection;
+        if (current != null && current.isConnected()) current.send(message);
+    }
+
+    private void connectionLoop() {
+        boolean triedLocalServer = false;
+        while (running.get()) {
+            ClientConnection current = connection;
+            if (current == null || !current.isConnected()) {
+                if (current != null) current.close();
+                setConnectionStatus("Connexion à " + host + ":" + Constants.DEFAULT_PORT + "…");
+                ClientConnection next = new ClientConnection(new ClientConnection.Listener() {
+                    @Override public void onState(Message snapshot) {
+                        state = snapshot;
+                        SwingUtilities.invokeLater(GamePanel.this::repaint);
+                    }
+
+                    @Override public void onConnectionLost(String reason) {
+                        setConnectionStatus("Connexion perdue (« " + reason + " »). Nouvelle tentative…");
+                    }
+                });
+                try {
+                    ClientConnection.Welcome welcome = next.connect(host, Constants.DEFAULT_PORT, playerName, requestedRole);
+                    if (!running.get()) {
+                        next.close();
+                        return;
+                    }
+                    role = welcome.role;
+                    leftPressed.set(false);
+                    rightPressed.set(false);
+                    jumpPressed.set(false);
+                    connection = next;
+                    next.start();
+                    setConnectionStatus("Connecté comme " + welcome.name + " — "
+                            + (role == Constants.ROLE_FIREBOY ? "Fireboy" : "Watergirl"));
+                } catch (Exception failure) {
+                    next.close();
+                    String detail = failure.getMessage();
+                    if (!triedLocalServer && isLocalHost(host) && failure instanceof java.net.ConnectException) {
+                        triedLocalServer = true;
+                        setConnectionStatus("Démarrage du serveur local…");
+                        try {
+                            MainServer.startEmbedded();
+                            continue;
+                        } catch (Exception startFailure) {
+                            setConnectionStatus("Impossible de démarrer le serveur local : "
+                                    + startFailure.getMessage());
+                            sleepBeforeRetry();
+                            continue;
+                        }
+                    }
+                    if (detail != null && detail.contains("requested role is already connected")) {
+                        setConnectionStatus("Ce personnage est déjà pris. Fermez cette fenêtre et choisissez l’autre rôle.");
+                        return;
+                    }
+                    if (detail != null && detail.contains("already has two players")) {
+                        setConnectionStatus("Fireboy et Watergirl sont déjà connectés.");
+                        return;
+                    } else {
+                        setConnectionStatus("Serveur indisponible à " + host + ":"
+                                + Constants.DEFAULT_PORT + ". Nouvelle tentative…");
+                    }
+                    sleepBeforeRetry();
                 }
+            } else {
+                sleepQuietly(500);
             }
         }
     }
 
-
-    private void verifierSortie() {
-        int T = LevelMap.TILE;
-        char cf = map.at((int) ((fireboy.x + fireboy.w / 2.0) / T), (int) ((fireboy.y + fireboy.h / 2.0) / T));
-        char cw = map.at((int) ((watergirl.x + watergirl.w / 2.0) / T), (int) ((watergirl.y + watergirl.h / 2.0) / T));
-        if (cf == 'f' && cw == 'a') niveauTermine = true;
+    private static boolean isLocalHost(String host) {
+        return "localhost".equalsIgnoreCase(host)
+                || "127.0.0.1".equals(host)
+                || "::1".equals(host)
+                || "[::1]".equals(host);
     }
 
-
-    private void recommencer() {
-        map = new LevelMap();
-        reinitialiser(fireboy, 'F');
-        reinitialiser(watergirl, 'A');
-        gemmes = 0;
-        niveauTermine = false;
+    private void sleepBeforeRetry() {
+        sleepQuietly(2000);
     }
 
-    private void reinitialiser(Player p, char symbole) {
-        int[] s = map.depart(symbole);
-        p.x = s[0];
-        p.y = s[1];
-        p.vx = 0; p.vy = 0;
+    private static void sleepQuietly(long millis) {
+        try { Thread.sleep(millis); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 
-    private void mort(Player p) {
-        reinitialiser(p, p.estFire ? 'F' : 'A');
-        System.out.println((p.estFire ? "Fireboy" : "Watergirl") + " est mort !");
+    private void setConnectionStatus(String text) {
+        connectionStatus = text;
+        SwingUtilities.invokeLater(this::repaint);
     }
 
+    public void close() {
+        running.set(false);
+        ClientConnection current = connection;
+        if (current != null) current.close();
+    }
 
     @Override
-    protected void paintComponent(Graphics g) {
-        super.paintComponent(g);
-        Graphics2D g2d = (Graphics2D) g;
-        g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
-                RenderingHints.VALUE_ANTIALIAS_ON);
+    protected void paintComponent(Graphics graphics) {
+        super.paintComponent(graphics);
+        Graphics2D g = (Graphics2D) graphics.create();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        Message snapshot = state;
 
-        for (int ty = 0; ty < map.rows(); ty++) {
-            for (int tx = 0; tx < map.cols(); tx++) {
-                char c = map.at(tx, ty);
-                int px = tx * LevelMap.TILE;
-                int py = ty * LevelMap.TILE;
-
-                if (c == '#') {
-                    g2d.setColor(new Color(125, 118, 112));
-                    g2d.fillRect(px, py, LevelMap.TILE, LevelMap.TILE);
-                    g2d.setColor(new Color(85, 80, 76));
-                    g2d.drawRect(px, py, LevelMap.TILE, LevelMap.TILE);
-                } else if (c == 'L') {
-                    g2d.setColor(new Color(255, 110, 30));
-                    g2d.fillRect(px, py + 10, LevelMap.TILE, LevelMap.TILE - 10);
-                } else if (c == 'E') {
-                    g2d.setColor(new Color(70, 160, 255));
-                    g2d.fillRect(px, py + 10, LevelMap.TILE, LevelMap.TILE - 10);
-                } else if (c == 'V') {
-                    g2d.setColor(new Color(160, 70, 220));
-                    g2d.fillRect(px, py + 10, LevelMap.TILE, LevelMap.TILE - 10);
-                } else if (c == 'f' || c == 'a') {
-                    // porte de sortie : rouge pour Fireboy, bleue pour Watergirl
-                    g2d.setColor(c == 'f' ? new Color(255, 80, 80) : new Color(80, 150, 255));
-                    g2d.fillRoundRect(px + 6, py + 2, LevelMap.TILE - 12, LevelMap.TILE - 2, 12, 12);
-                    g2d.setColor(Color.BLACK);
-                    g2d.drawRoundRect(px + 6, py + 2, LevelMap.TILE - 12, LevelMap.TILE - 2, 12, 12);
-                } else if (c == 'G') {
-                    g2d.setColor(new Color(255, 210, 40));
-                    int[] xs = { px + 20, px + 32, px + 20, px + 8 };
-                    int[] ys = { py + 8,  py + 20, py + 32, py + 20 };
-                    g2d.fillPolygon(xs, ys, 4);
-                }
+        for (int row = 0; row < map.rows(); row++) {
+            for (int col = 0; col < map.cols(); col++) {
+                drawTile(g, snapshot, col, row, map.at(col, row));
             }
         }
 
-        dessinerJoueur(g2d, fireboy,   new Color(255, 80, 80));
-        dessinerJoueur(g2d, watergirl, new Color(80, 150, 255));
+        if (snapshot.players != null) {
+            for (PlayerState player : snapshot.players) {
+                if (player != null && player.connected && player.alive) drawPlayer(g, player);
+            }
+        }
 
-        g2d.setColor(Color.WHITE);
-        g2d.setFont(new Font("Arial", Font.BOLD, 14));
-        g2d.drawString("Fireboy : WASD  |  Watergirl : flèches  |  R : recommencer", 20, 22);
-        g2d.drawString("Gemmes : " + gemmes, 20, 44);
+        int hudY = map.rows() * LevelMap.TILE;
+        g.setColor(new Color(29, 32, 43));
+        g.fillRect(0, hudY, getWidth(), 58);
+        g.setFont(new Font("Arial", Font.BOLD, 14));
+        g.setColor(Color.WHITE);
+        String roleText = role < 0 ? "En attente du rôle" : role == 0 ? "Vous : Fireboy (Q/D/Z)" : "Vous : Watergirl (←/→/↑)";
+        g.drawString(roleText + "   |   Gemmes : " + snapshot.gemsCollected + "/" + snapshot.totalGems
+                + "   |   Temps : " + formatTime(snapshot.elapsedMillis), 12, hudY + 20);
+        g.setFont(new Font("Arial", Font.PLAIN, 12));
+        g.drawString(connectionStatus, 12, hudY + 42);
 
-        if (niveauTermine) {
-            g2d.setColor(new Color(0, 0, 0, 170));
-            g2d.fillRect(0, getHeight() / 2 - 50, getWidth(), 100);
-            g2d.setColor(Color.WHITE);
-            g2d.setFont(new Font("Arial", Font.BOLD, 32));
-            g2d.drawString("Niveau terminé !  Gemmes : " + gemmes, getWidth() / 2 - 230, getHeight() / 2 + 10);
+        String banner = snapshot.banner == null ? "" : snapshot.banner;
+        if (snapshot.phase == Message.Phase.WAITING && banner.isEmpty()) banner = "En attente du deuxième joueur…";
+        if (snapshot.phase == Message.Phase.WON) {
+            banner = "Niveau terminé ! Score : " + (snapshot.score < 0 ? "calcul en cours…" : snapshot.score + " — " + snapshot.rank)
+                    + "   |   R : rejouer";
+        }
+        if (!banner.isEmpty()) {
+            int boxY = getHeight() / 2 - 27;
+            g.setColor(new Color(0, 0, 0, 190));
+            g.fillRoundRect(100, boxY, getWidth() - 200, 54, 14, 14);
+            g.setColor(Color.WHITE);
+            g.setFont(new Font("Arial", Font.BOLD, 17));
+            int textWidth = g.getFontMetrics().stringWidth(banner);
+            g.drawString(banner, Math.max(12, (getWidth() - textWidth) / 2), boxY + 34);
+        }
+        g.dispose();
+    }
+
+    private void drawTile(Graphics2D g, Message snapshot, int col, int row, char tile) {
+        int size = LevelMap.TILE;
+        int x = col * size;
+        int y = row * size;
+        switch (tile) {
+            case LevelMap.WALL:
+                g.setColor(new Color(125, 118, 112)); g.fillRect(x, y, size, size);
+                g.setColor(new Color(85, 80, 76)); g.drawRect(x, y, size, size); break;
+            case LevelMap.LAVA:
+                g.setColor(new Color(255, 110, 30)); g.fillRect(x, y + 10, size, size - 10); break;
+            case LevelMap.WATER:
+                g.setColor(new Color(70, 160, 255)); g.fillRect(x, y + 10, size, size - 10); break;
+            case LevelMap.POISON:
+                g.setColor(new Color(160, 70, 220)); g.fillRect(x, y + 10, size, size - 10); break;
+            case LevelMap.GEM:
+                int index = gemIndex(col, row);
+                if (snapshot.gems == null || index < 0 || index >= snapshot.gems.length || !snapshot.gems[index]) {
+                    g.setColor(new Color(255, 210, 40));
+                    int[] xs = {x + 20, x + 32, x + 20, x + 8};
+                    int[] ys = {y + 8, y + 20, y + 32, y + 20};
+                    g.fillPolygon(xs, ys, 4);
+                }
+                break;
+            case LevelMap.DOOR_1:
+            case LevelMap.DOOR_2:
+                int door = tile == LevelMap.DOOR_1 ? 0 : 1;
+                boolean open = snapshot.doors != null && door < snapshot.doors.length && snapshot.doors[door];
+                g.setColor(open ? new Color(70, 180, 120, 90) : new Color(95, 150, 110));
+                g.fillRect(x + 5, y + 2, size - 10, size - 2);
+                g.setColor(new Color(35, 80, 55)); g.drawRect(x + 5, y + 2, size - 10, size - 2); break;
+            case LevelMap.BUTTON_1:
+            case LevelMap.BUTTON_2:
+                g.setColor(new Color(235, 190, 60)); g.fillRect(x + 4, y + size - 10, size - 8, 8); break;
+            case LevelMap.EXIT_FIRE:
+            case LevelMap.EXIT_WATER:
+                g.setColor(tile == LevelMap.EXIT_FIRE ? FIRE_COLOR : WATER_COLOR);
+                g.fillRoundRect(x + 6, y + 2, size - 12, size - 2, 12, 12);
+                g.setColor(Color.BLACK); g.drawRoundRect(x + 6, y + 2, size - 12, size - 2, 12, 12); break;
+            default: break;
         }
     }
 
-    private void dessinerJoueur(Graphics2D g2d, Player p, Color couleur) {
-        g2d.setColor(couleur);
-        g2d.fillRect((int) p.x, (int) p.y, p.w, p.h);
-        g2d.setColor(Color.BLACK);
-        g2d.drawRect((int) p.x, (int) p.y, p.w, p.h);
+    private int gemIndex(int col, int row) {
+        java.util.List<int[]> gems = map.getGemTiles();
+        for (int i = 0; i < gems.size(); i++) {
+            int[] tile = gems.get(i);
+            if (tile[0] == col && tile[1] == row) return i;
+        }
+        return -1;
+    }
+
+    private static void drawPlayer(Graphics2D g, PlayerState player) {
+        int width = Constants.PLAYER_WIDTH;
+        int height = Constants.PLAYER_HEIGHT;
+        g.setColor(player.role == Constants.ROLE_FIREBOY ? FIRE_COLOR : WATER_COLOR);
+        g.fillRoundRect((int) player.x, (int) player.y, width, height, 8, 8);
+        g.setColor(Color.BLACK);
+        g.drawRoundRect((int) player.x, (int) player.y, width, height, 8, 8);
+        g.setFont(new Font("Arial", Font.PLAIN, 11));
+        g.drawString(player.name, (int) player.x - 4, (int) player.y - 4);
+    }
+
+    private static String formatTime(long millis) {
+        long seconds = Math.max(0, millis / 1000);
+        return String.format("%02d:%02d", seconds / 60, seconds % 60);
     }
 }

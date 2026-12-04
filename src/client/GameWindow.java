@@ -1,22 +1,30 @@
 package client;
 
-import javax.swing.*;
+import javax.swing.JFrame;
+import javax.swing.SwingUtilities;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 
 public class GameWindow extends JFrame {
-    public GameWindow() {
-        setTitle("DuoQuest - Test");
-        setSize(800, 600);
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setLocationRelativeTo(null);
+    private final GamePanel gamePanel;
+
+    public GameWindow(String host, String playerName, int requestedRole) {
+        super("DuoQuest — Jeu coopératif en réseau");
+        gamePanel = new GamePanel(host, playerName, requestedRole);
+        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
         setResizable(false);
-
-        GamePanel gamePanel = new GamePanel();
-        add(gamePanel);
-
-        setVisible(true);
+        setContentPane(gamePanel);
+        pack();
+        setLocationRelativeTo(null);
+        addWindowListener(new WindowAdapter() {
+            @Override public void windowOpened(WindowEvent event) {
+                SwingUtilities.invokeLater(gamePanel::requestFocusInWindow);
+            }
+            @Override public void windowClosed(WindowEvent event) { gamePanel.close(); }
+        });
     }
 
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> new GameWindow());
+        MainClient.main(args);
     }
 }

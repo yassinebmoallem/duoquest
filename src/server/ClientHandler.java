@@ -51,10 +51,10 @@ public class ClientHandler implements Runnable {
                 return;
             }
 
-            int assigned = server.register(this, cleanName(hello.text));
+            int assigned = server.register(this, cleanName(hello.text), hello.role);
 
             if (assigned < 0) {
-                write(Message.full());
+                write(assigned == -2 ? Message.roleTaken(hello.role) : Message.full());
                 return;
             }
 
