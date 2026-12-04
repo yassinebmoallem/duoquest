@@ -1,6 +1,6 @@
 package server;
 
-import game.Constants;
+import network.Constants;
 import rmi.ScoreServiceImpl;
 
 import java.net.Inet4Address;

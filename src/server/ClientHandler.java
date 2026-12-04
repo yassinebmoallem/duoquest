@@ -1,6 +1,6 @@
 package server;
 
-import game.Constants;
+import network.Constants;
 import network.Message;
 import network.SafeObjectInputStream;
 

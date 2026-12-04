@@ -1,6 +1,6 @@
 package rmi;
 
-import game.Constants;
+import network.Constants;
 
 import java.net.InetAddress;
 import java.nio.file.Paths;
@@ -9,11 +9,9 @@ import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
 
-
 public class ScoreServiceImpl extends UnicastRemoteObject implements ScoreService {
 
     private static final long serialVersionUID = 1L;
-
 
     private static ScoreServiceImpl instance;
 
@@ -92,7 +90,6 @@ public class ScoreServiceImpl extends UnicastRemoteObject implements ScoreServic
     private static void log(String text) {
         System.out.println("[RMI-SERVICE] " + text);
     }
-
 
     public static synchronized Registry startRegistry() throws RemoteException {
         Registry registry;

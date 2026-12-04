@@ -1,7 +1,5 @@
 package network;
 
-import game.Constants;
-
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;

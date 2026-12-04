@@ -1,7 +1,5 @@
 package network;
 
-import game.Player;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InvalidClassException;
@@ -18,8 +16,8 @@ public class SafeObjectInputStream extends ObjectInputStream {
             Message.class.getName(),
             Message.Type.class.getName(),
             Message.Phase.class.getName(),
-            Player.class.getName(),
-            Player[].class.getName(),
+            PlayerState.class.getName(),
+            PlayerState[].class.getName(),
             boolean[].class.getName(),
             Enum.class.getName()
     )));

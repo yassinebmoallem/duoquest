@@ -1,7 +1,7 @@
 package server;
 
-import game.Constants;
-import game.Level;
+import network.Constants;
+import game.LevelMap;
 import game.Player;
 import network.Message;
 import network.Message.Phase;
@@ -28,7 +28,7 @@ public class GameState {
         }
     }
 
-    private final Level level = new Level();
+    private final LevelMap level = new LevelMap();
     private final Player[] players = new Player[Constants.PLAYER_COUNT];
 
     private final boolean[] left = new boolean[Constants.PLAYER_COUNT];
@@ -156,7 +156,6 @@ public class GameState {
             all &= players[slot].atExit;
         }
 
-        // ✅ NOUVEAU : Vérifie que tous les gems sont collectés
         if (all) {
             boolean allGemsCollected = true;
             for (boolean g : gems) {
@@ -170,11 +169,13 @@ public class GameState {
                 phase = Phase.WON;
                 banner = "LEVEL COMPLETE!";
                 scoreInfo = "Calling the RMI ScoreService...";
-                pendingRequest = new ScoreRequest(gameId, teamName(), elapsedMillis(), gemsCollected(),
-                        gems.length, deaths);
+                pendingRequest = new ScoreRequest(gameId, teamName(), elapsedMillis(),
+                        gemsCollected(), gems.length, deaths);
             } else {
                 banner = "Collect all gems first! (" + gemsCollected() + "/" + gems.length + ")";
             }
+        } else if (banner.startsWith("Collect all gems")) {
+            banner = "";   // efface le message quand les joueurs quittent la sortie
         }
     }
 
@@ -239,10 +240,9 @@ public class GameState {
         return false;
     }
 
-    // ✅ MODIFIÉ : Poison tue les deux joueurs
     boolean touchesHazard(int slot, Player p) {
         final int tile = Constants.TILE_SIZE;
-        char lethal = slot == Constants.ROLE_FIREBOY ? Level.WATER : Level.LAVA;
+        char lethal = slot == Constants.ROLE_FIREBOY ? LevelMap.WATER : LevelMap.LAVA;
 
         int c0 = (int) Math.floor(p.x / tile);
         int c1 = (int) Math.floor((p.x + Constants.PLAYER_WIDTH - Constants.EPSILON) / tile);
@@ -253,17 +253,8 @@ public class GameState {
             for (int c = c0; c <= c1; c++) {
                 char t = level.getTile(c, r);
 
-                // ✅ Poison tue les deux joueurs
-                if (t == Level.POISON) {
-                    double top = r * tile + Constants.HAZARD_TOP_INSET;
-                    if (overlap(p.x, p.y, Constants.PLAYER_WIDTH, Constants.PLAYER_HEIGHT,
-                            c * tile, top, tile, tile - Constants.HAZARD_TOP_INSET)) {
-                        return true;
-                    }
-                }
-
-                // Eau/Lave selon le rôle
-                if (t == lethal) {
+                // Le poison tue les deux joueurs ; eau/lave selon le rôle
+                if (t == LevelMap.POISON || t == lethal) {
                     double top = r * tile + Constants.HAZARD_TOP_INSET;
                     if (overlap(p.x, p.y, Constants.PLAYER_WIDTH, Constants.PLAYER_HEIGHT,
                             c * tile, top, tile, tile - Constants.HAZARD_TOP_INSET)) {
@@ -307,6 +298,7 @@ public class GameState {
             doors[id] = buttons[id];
         }
 
+        // Une porte reste ouverte tant qu'un joueur est dedans (évite de l'écraser)
         for (int[] d : level.getDoorTiles()) {
             for (Player p : players) {
                 if (overlap(p.x, p.y, Constants.PLAYER_WIDTH, Constants.PLAYER_HEIGHT,
@@ -451,7 +443,7 @@ public class GameState {
         return m;
     }
 
-    public Level getLevel() {
+    public LevelMap getLevel() {
         return level;
     }
 }
