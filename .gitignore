@@ -27,8 +27,12 @@ bin/
 .vscode/
 
 ### Mac OS ###
+<<<<<<< HEAD
 .DS_Store
 
 ### IntelliJ local files ###
 .idea/
 *.iml
+=======
+.DS_Store
+>>>>>>> server_only
